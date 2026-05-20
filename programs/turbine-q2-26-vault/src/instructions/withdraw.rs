@@ -1,7 +1,4 @@
-use anchor_lang::{
-    prelude::*,
-    system_program::{transfer, Transfer},
-};
+use anchor_lang::prelude::*;
 
 use crate::{error::VaultError, TurbineVault};
 
@@ -23,30 +20,20 @@ impl<'info> Withdraw<'info> {
     pub fn withdraw(&mut self, amount: u64) -> Result<()> {
         let min_rent = Rent::get()?.minimum_balance(8 + TurbineVault::INIT_SPACE);
 
+        // Ensure the vault has enough deposited lamports above the rent reserve
         require_gte!(
             self.turbine_vault.get_lamports().saturating_sub(min_rent),
             amount,
             VaultError::InsufficientAmount
         );
 
-        let seeds = &[
-            b"turbine_vault",
-            self.signer.key.as_ref(),
-            &[self.turbine_vault.bump],
-        ];
-
-        let signer_seeds = &[&seeds[..]];
-
-        let cpi_ctx = CpiContext::new_with_signer(
-            self.system_program.key(),
-            Transfer {
-                from: self.turbine_vault.to_account_info(),
-                to: self.signer.to_account_info(),
-            },
-            signer_seeds,
-        );
-
-        transfer(cpi_ctx, amount)?;
+        // Direct lamport transfer — the system program's Transfer CPI cannot
+        // debit an account that carries data, so we manipulate lamports directly.
+        // This is safe because the vault is owned by this program.
+        self.turbine_vault
+            .to_account_info()
+            .sub_lamports(amount)?;
+        self.signer.to_account_info().add_lamports(amount)?;
 
         Ok(())
     }
